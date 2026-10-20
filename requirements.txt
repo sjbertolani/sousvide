@@ -1,0 +1,2 @@
+# Bluetooth diagnostics; version used for the successful October 20 hardware session.
+bleak==3.0.2
