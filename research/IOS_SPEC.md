@@ -1,6 +1,6 @@
 # iPhone application specification
 
-This is a proposed implementation, contingent on the actual Turbo protocol milestone. It is not a claim that the listed commands already work on the owner's hardware.
+The first native iPhone implementation now exists; see the [build/install guide](../ios/README.md). Direct manual Bluetooth control has been demonstrated on the owner's CSJ100-reported device; see [hardware results](MANUAL_CONTROL_2026-10-20.md). Physical iPhone installation, offline commissioning and lifecycle behavior remain unverified. Earlier Turbo-specific terminology below describes the initial design and must be adapted to the observed legacy profile. The owner's selected timer policy is countdown from confirmed heating start (including warmup), then alert and continue holding temperature.
 
 ## User experience
 
@@ -51,6 +51,8 @@ Queue requests and correlate replies with the actual protocol's identifiers. Con
 ## Temperature and timers
 
 Keep transport values in Celsius if confirmed by capture. Convert only for display/input. Validate finite values and device-reported/documented limits; do not inherit the reference library's 99 °C ceiling blindly. Preserve the firmware's temperature loop and fault responses.
+
+The owner specifically requires a later decompilation/control audit to establish temperature-threshold shutdowns and feedback behavior. Follow the [control and safety audit plan](CONTROL_AND_SAFETY_AUDIT.md). Do not assume the app owns the feedback loop, claim a specific PID algorithm, confuse an operating limit with a thermal cutoff, or rely on phone-side monitoring as an always-available protection.
 
 Specify timer meaning explicitly: preheat is not automatically cooking time, and reaching target does not prove food was added. Prefer an explicit “Food added / start timer” action unless a confirmed program supports the desired sequence. Determine whether completion holds temperature, stops, or waits for another event. Show this behavior before starting.
 

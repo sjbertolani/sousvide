@@ -2,11 +2,19 @@
 
 Build an iPhone app that controls a Joule directly over Bluetooth, without a Breville account or internet connection for setup and cooking.
 
-Research started October 18, 2026. Latest hardware results: **October 20, 2026**.
+Research started October 18, 2026. Latest hardware results: **October 20, 2026**. Project documentation updated **October 23, 2026**.
+
+## Native iPhone app
+
+The first **SwiftUI + Core Bluetooth** application is implemented. Open [ios/OfflineJoule.xcodeproj](ios/OfflineJoule.xcodeproj) and follow the [build/install guide](ios/README.md). It includes local linking, Keychain pairing, live temperature, manual start/change/confirmed stop, units, device details and temperature plus duration controls in minutes/hours. By default, the timer starts after the cooker confirms heating start and target readback, so warmup counts toward the duration. Expiry alerts and keeps holding temperature. Optional modes count from observing the target or tapping Food added. There are no third-party dependencies or server/account flows.
+
+The app builds for the simulator and for physical iPhone architecture without signing. Sixteen Swift protocol/state/timer tests pass, the simulator first-launch screen was inspected, and the shared native Bluetooth client successfully authenticated/read the actual cooker without heating. **Installation and real iPhone UI/control/background tests are still pending.** The connected phone now has Developer Mode enabled. This Mac still has no valid development signing identity, and Xcode 15.2 could not mount the developer disk image for iOS 26.6.2. See [implementation evidence and limits](research/NATIVE_APP_2026-10-20.md).
+
+The alternative `omarchy-apple-dev` / xtool installation route has been inspected, but not installed or tested for this app. Siri/voice commands are not implemented. Once a timer countdown begins, its scheduled local alert can be delivered with the app closed if notifications are allowed; detecting target temperature beforehand requires fresh Bluetooth observations.
 
 ## Current status
 
-**Direct Bluetooth communication works.** Discovery, service enumeration, and a single identity request succeeded on the owner's cooker without supplying a Breville account, bearer token, or pairing key. The returned serial number and firmware match the Breville+ app.
+**Local pairing, live telemetry, manual start, temperature adjustment, and stop all work over Bluetooth.** Our client obtained a local key without supplying a Breville account or cloud token, reused it across new connections, and completed two brief water-only control tests. A change from 30 °C to 29 °C was acknowledged and verified by reading the program back. Both runs ended with an acknowledged stop and fresh zero heater output/motor speed. The returned serial number and firmware match the Breville+ app.
 
 | Device detail | Confirmed value |
 |---|---|
@@ -15,13 +23,17 @@ Research started October 18, 2026. Latest hardware results: **October 20, 2026**
 | Host / application firmware | `175` |
 | ESP firmware | `v3.1.3` |
 | API version | `13` |
-| Observed Bluetooth service | `700b4321-9836-4383-a2b2-31a9098d1473` |
+| Observed Bluetooth service | Legacy Joule service; UUID omitted from this overview |
 
 The initial product link was for the Joule Turbo. This actual device exposes the legacy Joule protocol; the public retail-model mapping for the app's `CSJ100` identifier remains unresolved. Implementation will follow the measured device behavior. See the [hardware report](research/HARDWARE_DISCOVERY_2026-10-20.md) for the request/reply sequence, provenance, and limitations.
 
-**Not yet demonstrated:** temperature telemetry, local authorization for cooking controls, start/stop, first-time commissioning, or operation with the cooker's internet access blocked. No heating or settings changes have been sent. A readable identity does not establish permission to control cooking.
+The owner confirmed a **steady white light** after the control tests. A subsequent [power-cycle test](research/POWER_CYCLE_2026-10-20.md) successfully reused the saved key without another button press and received thirteen status samples at approximately **28.00 °C**, with heater output **0**, motor RPM **0**, and `NO_ERROR`. No explicit error-clear or reset command was sent. See also [manual control results](research/MANUAL_CONTROL_2026-10-20.md) and [local pairing/status results](research/LOCAL_PAIRING_AND_STATUS_2026-10-20.md).
 
-This repository contains research and two diagnostic utilities. It does not yet contain a working iPhone app, a decompiled Breville application, or a firmware dump. Raw local Bluetooth results exist but are excluded from Git.
+**Router-block result:** saved-key authentication, live status, manual start, change/readback to 29 °C, and stop all succeeded after the owner reported blocking the Joule in the router. A subsequent restart with that block retained also allowed saved-key authentication and twelve live status samples, without another button press. Latest readings: approximately 29.38 °C, zero heater output/motor speed, and `NO_ERROR`. See [router-block evidence and isolation limits](research/ROUTER_BLOCK_2026-10-20.md). Router enforcement has not been independently inspected; control commands were tested before that last restart, and status/authentication afterward.
+
+**Not yet demonstrated:** first-time commissioning without prior Breville setup, long cooking sessions, temperature calibration, or the app running on the actual iPhone. The experiments establish the core local protocol on this already configured cooker, not a finished offline product.
+
+This repository contains the first native app, research, and desktop diagnostic utilities. It does not yet contain a decompiled Breville application or firmware dump. Raw local Bluetooth results and pairing keys are excluded from Git.
 
 ## Implementation direction
 
@@ -29,13 +41,18 @@ Use **SwiftUI + Core Bluetooth** to communicate directly with the observed servi
 
 Next milestones:
 
-1. Read status and temperature without changing a cooking program.
-2. Establish the local authorization sequence for cooking commands.
-3. Validate manual start, setpoint adjustment, and stop in an attended water-only test.
-4. Repeat with phone internet and cooker WAN access unavailable, then test reconnect and power-cycle behavior.
-5. Build and validate the native iPhone app around the proven protocol.
+1. Resolve Apple signing and device-tool compatibility, then install and validate the native app on the iPhone. Developer Mode is already enabled.
+2. Validate reconnect, locked-phone behavior, timers, and long sessions.
+3. Investigate first-time commissioning without prior official-app setup.
+4. Decompile the official app and audit temperature regulation, supervisory shutdown thresholds, and firmware-enforced protections; see the [control and safety audit plan](research/CONTROL_AND_SAFETY_AUDIT.md).
 
 Turbo/Primetime recipe acceleration is outside the initial manual-control implementation.
+
+## Privacy and publication
+
+Documentation uses placeholders for device-specific Bluetooth identifiers, and the cooker's advertised name is redacted from the hardware report. The README omits the full service UUID; shared protocol UUIDs remain in implementation/research files because they identify the Joule interface rather than a particular appliance. Keys, serial numbers, raw authenticated captures and local build products belong in ignored directories.
+
+The earlier committed hardware report contains the previous advertised name. These working-tree redactions do not remove it from Git history; history has not been rewritten. The repository has not been made public as part of this update.
 
 ## Research
 
@@ -51,6 +68,8 @@ Earlier documents preserve the initial Turbo investigation; the October 20 hardw
 ## Run the diagnostics
 
 [discover_joule.py](tools/discover_joule.py) scans advertisements and optionally enumerates a selected device's GATT services. It sends no application commands or characteristic-value reads. [identify_joule.py](tools/identify_joule.py) subscribes to the observed legacy notification characteristic, sends one identity request, and reads the reply. It exposes no heating, pairing, or settings operations. These are desktop research tools, not the iPhone app.
+
+[pair_joule.py](tools/pair_joule.py) obtains a local key through the pairing exchange, prompts for a single physical button press, submits the returned key, and saves it with owner-only permissions. [status_joule.py](tools/status_joule.py) uses that saved key to read limits, recent events and live telemetry without cooking commands. [control_test_joule.py](tools/control_test_joule.py) is a separate attended water-only experiment that **does heat the water** and then attempts/verifies stopping; it is not a general-purpose cooking app.
 
 Tested on this Mac with Python **3.11.5**, [Bleak](https://github.com/hbldh/bleak) **3.0.2**, and PyObjC **12.2.2**. Set up a local Python environment:
 
@@ -70,12 +89,25 @@ Close Breville+ and other Bluetooth clients before connecting. Keep the cooker p
 
 # Send one identity request on the verified legacy profile.
 .venv/bin/python tools/identify_joule.py --device '<identifier from scan>' --output captures/identity.json
+
+# Pair locally; use a new output/key filename, and press the top button once when prompted.
+.venv/bin/python tools/pair_joule.py --device '<identifier from scan>' --output captures/pairing.json --key-file captures/local-key.json
+
+# Authenticate with the saved local key and read status without starting a cook.
+.venv/bin/python tools/status_joule.py --device '<identifier from scan>' --key-file captures/local-key.json --output captures/status.json
 ```
 
 Use a new output filename for each run; the tools refuse to overwrite existing captures. On macOS the identifier is generally a Core Bluetooth UUID, not a Bluetooth MAC address. If discovery misses the expected name/service, `--all` includes all nearby devices for manual identification. GATT inspection temporarily occupies the cooker connection and disconnects on completion. A sandbox can prevent adapter access even when macOS Bluetooth is available.
 
 ## Evidence and validation
 
-Completed: real advertisement discovery, GATT inventory, and an identity request/reply on this cooker; Python syntax and CLI argument checks; an explicit wire fixture confirming the identity probe contains only envelope fields and request field 152. Cooking and fully offline operation remain untested.
+Completed: real discovery, identity, local key exchange, saved-key authentication on new connections and after power loss, live telemetry, manual start, setpoint change/readback, and verified stop. Status/control also succeeded under the owner-reported router block, with authentication/status repeated after restart. Independent verification of network isolation, first-time commissioning and long sessions remain pending.
+
+Twelve Python tests cover packet fixtures, decoding, preflight handling, and stop cleanup after a simulated lost start reply. Sixteen Swift tests cover native protocol/state handling and timer behavior. Run them with:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+swift test
+```
 
 `captures/`, `private-analysis/`, `.venv/`, and Python caches are ignored. Keep raw traces, serial numbers, peripheral identifiers, APKs, firmware binaries, and pairing keys there rather than committing them. The hardware report records capture hashes so local evidence can be checked without publishing its contents.

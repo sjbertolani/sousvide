@@ -4,7 +4,7 @@ The owner powered on the cooker for direct Bluetooth inspection. A scan and GATT
 
 ## Observed
 
-- One candidate matched the discovery filter: `Joule0349`.
+- One candidate matched the discovery filter: `Joule[REDACTED]`.
 - Received signal strength: −41 dBm in the first scan, −43 dBm in the inventory scan.
 - Advertised and discovered service: `700b4321-9836-4383-a2b2-31a9098d1473`.
 - The returned inventory did not contain the proposed Breville `c6f2…` service.
@@ -48,7 +48,7 @@ The device acknowledged the write, emitted the four-byte notification `00010203`
 
 | Returned field | Value |
 |---|---|
-| Name | Joule0349 |
+| Name | Joule[REDACTED] |
 | Firmware / application firmware | `175` |
 | Hardware revision | `JA` |
 | ESP firmware | `v3.1.3` |

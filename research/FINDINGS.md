@@ -4,6 +4,8 @@
 
 **October 20 hardware addendum:** [direct device discovery and an identity query now succeed](HARDWARE_DISCOVERY_2026-10-20.md). The owner's confirmed peripheral uses the legacy `700b…` profile and reports firmware `175`, hardware `JA`, API `13`. This updates the initial desk research below: the expected Turbo-specific profile is not the observed route on this device. Identity is readable without supplying credentials; cooking control and deliberate WAN isolation remain untested.
 
+**Later October 20 results supersede the control uncertainty above:** [local pairing/status](LOCAL_PAIRING_AND_STATUS_2026-10-20.md) and [manual start/change/stop](MANUAL_CONTROL_2026-10-20.md) now succeed on this device, which Breville+ identifies as CSJ100. The owner confirmed a steady white indicator after the water-only tests. Power-cycle persistence, fresh commissioning, and deliberate WAN isolation remain unverified. The rest of this document preserves the original desk research.
+
 ## 1. Assessment
 
 Direct Bluetooth Low Energy control is the best-supported investigation route. There is credible implementation work for the original Joule and a newer library explicitly targeting the Turbo's different GATT service. This makes a custom controller plausible. **Successful account-free commissioning and control of this owner's Turbo remain unverified.** No cooker or phone session was available to test during this research.

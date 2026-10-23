@@ -4,3 +4,9 @@ __pycache__/
 captures/
 private-analysis/
 .DS_Store
+.build/
+.swiftpm/
+build-ios/
+DerivedData/
+xcuserdata/
+*.xcuserstate
