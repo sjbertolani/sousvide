@@ -4,6 +4,8 @@
 
 Build an iPhone app that controls a Joule directly over Bluetooth, without a Breville account or internet connection for setup and cooking.
 
+Read the story: [Own Your Sous Vide](https://medium.com/@steve.bertolani/f76cc973ba89).
+
 Research started October 18, 2026. Latest hardware results: **October 20, 2026**. Project documentation updated **November 29, 2026**.
 
 ## One repository
