@@ -62,9 +62,9 @@ Turbo/Primetime recipe acceleration is outside the initial manual-control implem
 
 ## Privacy and publication
 
-Documentation uses placeholders for device-specific Bluetooth identifiers, and the cooker's advertised name is redacted from the hardware report. The README omits the full service UUID; shared protocol UUIDs remain in implementation/research files because they identify the Joule interface rather than a particular appliance. Keys, serial numbers, raw authenticated captures and local build products belong in ignored directories. Personal Apple signing settings stay in ignored `ios/Signing.local.xcconfig`; the shared project does not contain a fixed development team. Article drafts remain local and ignored under `writing/`.
+Documentation uses placeholders for device-specific Bluetooth identifiers, and the cooker's advertised name is redacted from the hardware report. The README omits the full service UUID; shared protocol UUIDs remain in implementation/research files because they identify the Joule interface rather than a particular appliance. Keys, serial numbers, raw authenticated captures and local build products belong in ignored directories. Personal Apple signing settings stay in ignored `ios/Signing.local.xcconfig`; the shared project does not contain a fixed development team.
 
-The earlier committed hardware report contains the previous advertised name. These working-tree redactions do not remove it from Git history; history has not been rewritten. The repository has not been made public as part of this update.
+Earlier versions of the hardware report still contain the previous advertised name; current-file device-name redactions do not remove those historical versions. The repository has not been made public as part of this update.
 
 ## Research
 
