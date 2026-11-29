@@ -4,6 +4,8 @@
   <img src="SousVide-46-60-lowres.gif" alt="Offline Joule demo" width="95%">
 </p>
 
+[Watch the demo on YouTube](https://youtu.be/DbXigIjLNoc).
+
 # Offline Joule for iPhone
 
 Build an iPhone app that controls a Joule directly over Bluetooth, without a Breville account or internet connection for setup and cooking.
