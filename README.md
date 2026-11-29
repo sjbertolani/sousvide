@@ -1,6 +1,8 @@
 ![You wouldn't steal a sous vide!](ios/Artwork/you-wouldnt-steal-a-sous-vide.png)
 
-![Offline Joule demo](SousVide-46-60-lowres.gif)
+<p align="center">
+  <img src="SousVide-46-60-lowres.gif" alt="Offline Joule demo" width="95%">
+</p>
 
 # Offline Joule for iPhone
 
