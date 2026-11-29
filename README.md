@@ -1,3 +1,5 @@
+![You wouldn't steal a sous vide!](ios/Artwork/you-wouldnt-steal-a-sous-vide.png)
+
 # Offline Joule for iPhone
 
 Build an iPhone app that controls a Joule directly over Bluetooth, without a Breville account or internet connection for setup and cooking.
