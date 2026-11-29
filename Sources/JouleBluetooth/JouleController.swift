@@ -2,6 +2,9 @@ import Foundation
 import Combine
 import CoreBluetooth
 import JouleCore
+#if os(iOS)
+import UIKit
+#endif
 
 public enum ConnectionPhase: String {
     case starting = "Starting Bluetooth"
@@ -56,9 +59,17 @@ public enum ConnectionError: Error, LocalizedError {
 
     public var connected: Bool { peripheral?.state == .connected }
     public var deviceID: UUID? { peripheral?.identifier }
-    public var fresh: Bool { connected && sampleGeneration == generation && telemetry?.isFresh(at: clock) == true }
+    public var fresh: Bool { connected && sampleGeneration == generation && telemetry?.isFresh() == true }
     public var canControl: Bool { phase == .ready && isAuthenticated && fresh && telemetry?.errorCode == 0 && !controlUncertain }
     public var canStop: Bool { connected && isAuthenticated }
+    // Cached freshness is not a UI lock: Start obtains and validates its own new sample.
+    public var canRequestCook: Bool { connected && isAuthenticated && !isBusy && phase != .synchronizing }
+    public var startUnavailableReason: String? {
+        if !connected { return "Connect to your Joule to start." }
+        if !isAuthenticated { return "Link this phone to your Joule first." }
+        if isBusy || phase == .synchronizing { return "Checking the cooker…" }
+        return nil
+    }
 
     private let store: PairingKeyStore
     private let defaults: UserDefaults
@@ -107,21 +118,39 @@ public enum ConnectionError: Error, LocalizedError {
         options[CBCentralManagerOptionRestoreIdentifierKey] = "OfflineJoule.central"
         #endif
         central = CBCentralManager(delegate: self, queue: .main, options: options)
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let pulse = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.tick() }
         }
+        timer = pulse
+        RunLoop.main.add(pulse, forMode: .common)
     }
 
     private func tick() {
         clock = Date()
         guard connected, isAuthenticated else { return }
         requestRead()
-        if clock.timeIntervalSince(lastKeepalive) >= 3 {
-            lastKeepalive = clock
+        keepConnectionAlive()
+    }
+
+    private func keepConnectionAlive() {
+        guard connected, isAuthenticated else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastKeepalive) >= 3 {
             let handle = allocateHandle()
             if let bytes = try? Command.keepAlive.encode(handle: handle), writeQueue.count < 4 {
+                lastKeepalive = now
                 writeQueue.append((handle, bytes)); drainWrites()
             }
+        }
+    }
+
+    public func resume() {
+        clock = Date()
+        guard central.state == .poweredOn else { return }
+        if connected, isAuthenticated, !isBusy, setupTask == nil { refresh() }
+        else if reconnectEnabled, peripheral == nil || peripheral?.state == .disconnected,
+                let saved = defaults.string(forKey: "lastJouleID"), let identifier = UUID(uuidString: saved) {
+            connect(identifier)
         }
     }
 
@@ -187,7 +216,7 @@ public enum ConnectionError: Error, LocalizedError {
                 self.notice = "Linked locally. This phone will remember your cooker."
             } catch {
                 if self.connected { _ = try? await self.send(.cancelPair, timeout: 2) }
-                self.phase = .needsPairing
+                self.phase = self.isAuthenticated ? .ready : .needsPairing
                 throw error
             }
         }
@@ -212,6 +241,21 @@ public enum ConnectionError: Error, LocalizedError {
             guard let target = self.confirmedTarget, abs(target - celsius) < 0.01 else { throw ConnectionError.stale }
             self.controlUncertain = false; self.notice = "Heating program confirmed by the cooker."
             onConfirmed?()
+        }
+    }
+
+    public func startOrUpdate(celsius: Float, onConfirmed: @escaping @MainActor () -> Void) {
+        perform {
+            try self.validateTemperature(celsius)
+            let sample = try await self.freshSample()
+            let command = try Command.manualCook(celsius: celsius, sample: sample)
+            self.controlUncertain = true
+            try Envelope.requireSuccess(try await self.send(command))
+            try await self.readProgram()
+            guard let target = self.confirmedTarget, abs(target - celsius) < 0.01 else { throw ConnectionError.stale }
+            self.controlUncertain = false
+            self.notice = "\(sample.isActive ? "Temperature update" : "Heating") confirmed by Joule."
+            onConfirmed()
         }
     }
 
@@ -257,6 +301,15 @@ public enum ConnectionError: Error, LocalizedError {
         isBusy = true; errorMessage = nil; notice = nil
         operationTask = Task { [weak self] in
             guard let self else { return }
+            #if os(iOS)
+            let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Confirm Joule command") { [weak self] in
+                guard let self, self.operationID == identifier else { return }
+                self.controlUncertain = true
+                self.errorMessage = "The request was interrupted. Reopen the app to check Joule; it may still be heating."
+                self.operationTask?.cancel()
+            }
+            defer { if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) } }
+            #endif
             defer { if self.operationID == identifier { self.isBusy = false; self.operationID = nil } }
             do { try await operation() }
             catch is CancellationError { }
@@ -266,15 +319,18 @@ public enum ConnectionError: Error, LocalizedError {
 
     private func synchronize() async throws {
         phase = .synchronizing
+        defer { if connected && isAuthenticated { phase = .ready } }
         let limit = try await send(.limits)
         try Envelope.requireSuccess(limit)
         guard let maximum = try limit.finiteFloat(2), maximum >= 20, maximum <= 100 else { throw ProtocolError.malformed("invalid temperature limit") }
         maximumTemperature = maximum
         _ = try await freshSample()
-        recentEvent = try RecentEvent(try await send(.recentEvents))
+        // Historical events are informational; a failed optional query must not lock Start.
+        do { recentEvent = try RecentEvent(try await send(.recentEvents)) }
+        catch is CancellationError { throw CancellationError() }
+        catch { recentEvent = nil }
         try await readProgram()
         controlUncertain = false
-        phase = .ready
     }
 
     private func freshSample(after date: Date = Date()) async throws -> Telemetry {
@@ -395,6 +451,7 @@ public enum ConnectionError: Error, LocalizedError {
         for handle in Array(pending.keys) { fail(handle, ConnectionError.disconnected) }
         writeQueue = []; writing = nil; readInFlight = false; readAgain = false
         writeChar = nil; readChar = nil; notifyChar = nil; isAuthenticated = false
+        lastKeepalive = .distantPast
         sampleGeneration = nil; latestStreamSample = nil
         phase = .disconnected
         // Preserve last measured values, with their old timestamps; never infer stopped.
@@ -408,8 +465,14 @@ extension JouleController: CBCentralManagerDelegate {
             if central.state == .unauthorized { errorMessage = "Allow Bluetooth access for Offline Joule in Settings." }
             return
         }
+        // Restored connections take priority over the ordinary launch reconnect path.
+        if let peripheral, peripheral.state == .connected || peripheral.state == .connecting {
+            if peripheral.state == .connecting { phase = .connecting }
+            return
+        }
         phase = .disconnected
-        if restoreOnLaunch, let saved = defaults.string(forKey: "lastJouleID"), let identifier = UUID(uuidString: saved) {
+        if restoreOnLaunch || (peripheral != nil && reconnectEnabled),
+           let saved = defaults.string(forKey: "lastJouleID"), let identifier = UUID(uuidString: saved) {
             restoreOnLaunch = false; connect(identifier)
         }
     }
@@ -441,7 +504,11 @@ extension JouleController: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         guard let restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first else { return }
         peripheral = restored; restored.delegate = self
+        restoreOnLaunch = false; reconnectEnabled = true
+        defaults.set(restored.identifier.uuidString, forKey: "lastJouleID")
         if restored.state == .connected { phase = .discovering; restored.discoverServices([Self.service]) }
+        else if restored.state == .connecting { phase = .connecting }
+        else if central.state == .poweredOn { connect(restored.identifier) }
     }
 }
 
@@ -463,7 +530,8 @@ extension JouleController: CBPeripheralDelegate {
             errorMessage = "The required Bluetooth characteristics are unavailable."
             reconnectEnabled = false; central.cancelPeripheralConnection(peripheral); return
         }
-        peripheral.setNotifyValue(true, for: notifyChar)
+        if notifyChar.isNotifying { prepare() }
+        else { peripheral.setNotifyValue(true, for: notifyChar) }
     }
     public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral == self.peripheral, characteristic.uuid == Self.notifyID else { return }
@@ -479,9 +547,14 @@ extension JouleController: CBPeripheralDelegate {
     }
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral == self.peripheral else { return }
-        if characteristic.uuid == Self.notifyID { if error == nil { requestRead() }; return }
+        if characteristic.uuid == Self.notifyID {
+            if error == nil { keepConnectionAlive(); requestRead() }
+            return
+        }
         guard characteristic.uuid == Self.readID else { return }
         readInFlight = false
+        // Notifications/read replies wake iOS in the background; do not depend on a timer there.
+        keepConnectionAlive()
         defer { if readAgain { readAgain = false; requestRead() } }
         guard error == nil, let bytes = characteristic.value, !bytes.isEmpty else { return }
         do {

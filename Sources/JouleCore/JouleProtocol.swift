@@ -7,6 +7,18 @@ public enum Command {
     case update(celsius: Float)
     case stop(feed: UInt64?, sequence: UInt64?)
 
+    /// Decide only from a new, complete reading, including after a lost command reply.
+    /// A running program receives an update; it must never receive a duplicate start.
+    public static func manualCook(celsius: Float, sample: Telemetry, at now: Date = Date()) throws -> Command {
+        guard celsius.isFinite, (20...99).contains(celsius) else { throw ProtocolError.invalidTemperature }
+        try sample.requireControllable(at: now)
+        if sample.isActive { return .update(celsius: celsius) }
+        guard sample.outputsAreZero, let feed = sample.feedID, let sequence = sample.sequence else {
+            throw ProtocolError.unavailable("The cooker has not reported an idle state. Refresh status and try again.")
+        }
+        return .start(celsius: celsius, feed: feed, sequence: sequence)
+    }
+
     public var replyField: Int? {
         switch self {
         case .identify: return 153
@@ -143,9 +155,13 @@ public struct Telemetry: Equatable {
             return isActive ? "Circulating" : "Status unknown"
         }
     }
-    public func requireControllable() throws {
-        guard isFresh(), errorCode == 0, bathCelsius != nil, feedID != nil, sequence != nil else {
-            throw ProtocolError.malformed("fresh temperature and fault status required")
+    public func requireControllable(at now: Date = Date()) throws {
+        guard isFresh(at: now) else { throw ProtocolError.unavailable("Waiting for a fresh reading from Joule. Refresh status or reconnect.") }
+        guard let errorCode, bathCelsius != nil, feedID != nil, sequence != nil else {
+            throw ProtocolError.unavailable("Joule has not returned complete temperature and fault status. Refresh status or reconnect.")
+        }
+        guard errorCode == 0, programStep != 5 else {
+            throw ProtocolError.unavailable("Joule reports \(stateLabel.lowercased()). Check the cooker before starting.")
         }
     }
 }

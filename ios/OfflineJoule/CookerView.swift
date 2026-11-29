@@ -7,277 +7,181 @@ import JouleBluetooth
     @ObservedObject var reminder: CookReminder
     @AppStorage("displayFahrenheit") private var fahrenheit = false
     @AppStorage("preferredTargetCelsius") private var preferredTarget = 54.5
-    @State private var target = "54.5"
-    @State private var duration = "60"
-    @State private var durationInHours = false
-    @State private var timedCook = true
-    @State private var timerStart: CookTimer.Start = .immediately
-    @State private var showStart = false
+    @AppStorage("preferredCookMinutes") private var preferredMinutes = 60
     @State private var showDetails = false
-    @FocusState private var editing: Bool
     @Environment(\.colorScheme) private var colorScheme
+
     private var teal: Color {
         colorScheme == .dark ? Color(red: 0.40, green: 0.80, blue: 0.72) : Color(red: 0.04, green: 0.40, blue: 0.38)
     }
-    private var softTeal: Color {
-        colorScheme == .dark ? Color(red: 0.06, green: 0.22, blue: 0.20) : Color(red: 0.88, green: 0.95, blue: 0.92)
-    }
-
     private var unit: String { fahrenheit ? "°F" : "°C" }
+    private var targetCelsius: Double { min(Double(cooker.maximumTemperature), max(20, preferredTarget.isFinite ? preferredTarget : 54.5)) }
+    private var minutes: Int { min(10_080, max(1, preferredMinutes)) }
     private func display(_ celsius: Float) -> String {
         String(format: "%.1f", fahrenheit ? Double(celsius) * 9 / 5 + 32 : Double(celsius))
     }
-    private var requestedCelsius: Float? {
-        guard let value = Float(target.replacingOccurrences(of: ",", with: ".")), value.isFinite else { return nil }
-        let celsius = fahrenheit ? (value - 32) * 5 / 9 : value
-        return celsius >= 20 && celsius <= min(99, cooker.maximumTemperature) ? celsius : nil
+    private func degrees(_ celsius: Double) -> Double { fahrenheit ? celsius * 9 / 5 + 32 : celsius }
+    private var temperatureRange: ClosedRange<Int> {
+        Int(ceil(degrees(20) * 10))...Int(floor(degrees(min(99, Double(cooker.maximumTemperature))) * 10))
     }
-    private var durationMinutes: Double? {
-        guard let value = Double(duration.replacingOccurrences(of: ",", with: ".")), value.isFinite else { return nil }
-        let minutes = value * (durationInHours ? 60 : 1)
-        return (1...10_080).contains(minutes) ? minutes : nil
+    private var temperatureSelection: Binding<Int> {
+        Binding<Int>(get: {
+            let value = Int((degrees(targetCelsius) * 10).rounded())
+            let bounds = temperatureRange
+            return min(bounds.upperBound, max(bounds.lowerBound, value))
+        }, set: { value in
+            let displayed = Double(value) / 10
+            preferredTarget = fahrenheit ? (displayed - 32) * 5 / 9 : displayed
+        })
     }
-    private var running: Bool { cooker.telemetry?.isActive == true }
+    private var hoursSelection: Binding<Int> {
+        Binding(get: { minutes / 60 }, set: { hours in
+            preferredMinutes = min(10_080, max(1, hours * 60 + (hours == 168 ? 0 : minutes % 60)))
+        })
+    }
+    private var minutesSelection: Binding<Int> {
+        Binding(get: { minutes % 60 }, set: { value in preferredMinutes = max(1, minutes / 60 * 60 + value) })
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    header
-                    temperatureCard
+                VStack(spacing: 16) {
+                    statusCard
                     connectionCard
-                    if cooker.isAuthenticated { controls }
-                    if (cooker.isAuthenticated && running) || reminder.timer != nil { reminderCard }
-                    if let error = cooker.errorMessage { messageCard(error, icon: "exclamationmark.circle", color: .orange) }
-                    if let notice = cooker.notice { messageCard(notice, icon: "checkmark.circle", color: teal) }
-                    Text("Direct Bluetooth. No account. No cloud.")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.top, 2)
-                }
-                .padding(20)
+                    settingsCard
+                    Text("Timer starts with heating. Alerts when time is up; Joule holds temperature until Stop.")
+                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    if let message = reminder.message {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }.padding(20)
             }
             .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("Offline Joule")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showDetails = true } label: { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel("Cooker details and units")
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer(); Button("Done") { editing = false }
+                        .accessibilityLabel("Details and temperature units")
                 }
             }
-            .onAppear { target = display(Float(preferredTarget)) }
-            .onChange(of: fahrenheit) { _ in target = display(Float(preferredTarget)) }
-            .confirmationDialog("Start heating to \(target) \(unit)?", isPresented: $showStart, titleVisibility: .visible) {
-                Button("Start heating") {
-                    guard let value = requestedCelsius else { return }
-                    let minutes = timedCook ? durationMinutes : nil
-                    guard !timedCook || minutes != nil else { return }
-                    let start = timerStart
-                    preferredTarget = Double(value)
-                    cooker.start(celsius: value) {
-                        if let minutes { reminder.start(celsius: value, minutes: minutes, when: start) }
-                        else { reminder.cancel() }
+            .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+            .sheet(isPresented: $showDetails) { details }
+        }.tint(teal)
+    }
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Circle().fill(cooker.fresh ? teal : Color.secondary).frame(width: 8, height: 8)
+                Text(cooker.isAuthenticated ? (cooker.fresh ? (cooker.telemetry?.stateLabel ?? "Connected") : "Connected · waiting for a reading") : cooker.phase.rawValue)
+                    .font(.subheadline.weight(.medium))
+                Spacer(minLength: 0)
+                if cooker.isBusy { ProgressView() }
+            }
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Water").font(.caption).foregroundStyle(.secondary)
+                    Text(cooker.telemetry?.bathCelsius.map { "\(display($0)) \(unit)" } ?? "—")
+                        .font(.system(size: 34, weight: .medium, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(cooker.fresh ? Color.primary : Color.secondary)
+                        .minimumScaleFactor(0.6).lineLimit(1)
+                    if let confirmed = cooker.confirmedTarget {
+                        Text("Target \(display(confirmed)) \(unit)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("Check that Joule is upright in water within its marked limits. \(timedCook ? "The timer will alert you when finished. " : "")Joule will hold temperature until you stop it.")
-            }
-            .sheet(isPresented: $showDetails) { details }
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("OFFLINE JOULE").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(teal)
-                Text("Water, precisely.").font(.system(.largeTitle, design: .rounded).weight(.semibold))
-            }
-            Spacer(minLength: 0)
-        }.padding(.bottom, 4)
-    }
-
-    private var temperatureCard: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack {
-                Label(cooker.identity?.name ?? "Your cooker", systemImage: "water.waves")
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                Circle().fill(cooker.fresh ? teal : Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
-                Text(cooker.fresh ? "Live" : cooker.connected ? "Waiting" : "Offline")
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(cooker.telemetry?.bathCelsius.map { display($0) } ?? "—")
-                    .font(.system(size: 72, weight: .medium, design: .rounded)).monospacedDigit()
-                    .minimumScaleFactor(0.6).lineLimit(1)
-                Text(unit).font(.title.weight(.regular)).foregroundStyle(.secondary)
-            }
-            .foregroundStyle(cooker.fresh ? Color.primary : Color.secondary)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Water temperature")
-            .accessibilityValue(cooker.telemetry?.bathCelsius.map { "\(display($0)) \(unit)\(cooker.fresh ? "" : ", last known reading")" } ?? "No reading")
-            Divider()
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("COOKER STATE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(cooker.fresh ? (cooker.telemetry?.stateLabel ?? "Unknown") : "Not verified")
-                        .font(.headline)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 5) {
-                    Text("CONFIRMED TARGET").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(cooker.confirmedTarget.map { "\(display($0)) \(unit)" } ?? "—").font(.headline).monospacedDigit()
+                Spacer(minLength: 12)
+                if reminder.timer?.deadline != nil, let remaining = reminder.remaining(at: cooker.clock) {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text("Time left").font(.caption).foregroundStyle(.secondary)
+                        Text(remaining).font(.system(.title2, design: .rounded).weight(.medium)).monospacedDigit()
+                    }
                 }
             }
-            if let sample = cooker.telemetry, !cooker.fresh {
-                Text("Last reading \(sample.receivedAt.formatted(date: .omitted, time: .standard)). The cooker may still be running.")
-                    .font(.footnote).foregroundStyle(.secondary)
+            if !cooker.fresh, let sample = cooker.telemetry {
+                Text("Last reading \(sample.receivedAt.formatted(date: .omitted, time: .shortened)). Joule may still be heating.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-        }
-        .padding(24).background(softTeal.opacity(0.65), in: RoundedRectangle(cornerRadius: 26))
+        }.card()
     }
 
     @ViewBuilder private var connectionCard: some View {
         if cooker.phase == .needsPairing || cooker.phase == .pairing {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Link this phone", systemImage: "hand.tap").font(.headline)
-                Text(cooker.phase == .pairing ? "Press the top button on Joule once. Don’t hold it down." : "Link locally with the button on top of your cooker. You only need to do this once for this phone.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(cooker.phase == .pairing ? "Press Joule’s top button once. Don’t hold it." : "Link this phone with your Joule.")
                 Button(cooker.phase == .pairing ? "Waiting for button press…" : "Link with Joule") { cooker.pair() }
                     .buttonStyle(.borderedProminent).disabled(cooker.isBusy)
-            }.card()
+            }.frame(maxWidth: .infinity, alignment: .leading).card()
         } else if !cooker.isAuthenticated {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label(cooker.phase.rawValue, systemImage: "antenna.radiowaves.left.and.right").font(.headline)
-                    Spacer()
-                    if [.connecting, .discovering, .authenticating, .synchronizing].contains(cooker.phase) { ProgressView() }
-                }
-                Text("Keep Joule powered on nearby. Close Breville+ so this phone can connect.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Keep Joule powered on nearby and close Breville+.").font(.subheadline)
                 Button(cooker.phase == .scanning ? "Scanning…" : "Find my Joule") { cooker.scan() }
-                    .buttonStyle(.borderedProminent).disabled(cooker.phase == .scanning)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(cooker.phase == .scanning || cooker.connected || cooker.phase == .connecting)
                 ForEach(cooker.nearby) { device in
                     Button { cooker.connect(device.id) } label: {
-                        HStack { Image(systemName: "water.waves"); Text(device.name); Spacer(); Image(systemName: "chevron.right") }
-                            .padding(.vertical, 8)
+                        HStack { Text(device.name); Spacer(); Image(systemName: "chevron.right") }
+                    }.disabled(cooker.connected || cooker.phase == .connecting)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).card()
+        }
+    }
+
+    private var settingsCard: some View {
+        VStack(spacing: 0) {
+            Text("Temperature").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+            Picker("Target temperature", selection: temperatureSelection) {
+                ForEach(temperatureRange, id: \.self) { tick in
+                    Text(String(format: "%.1f %@", Double(tick) / 10, unit)).tag(tick)
+                }
+            }
+            .pickerStyle(.wheel).frame(height: 140).clipped()
+            .accessibilityLabel("Target temperature")
+            Divider().padding(.bottom, 16)
+            Text("Duration").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    Text("Hours").font(.caption).foregroundStyle(.secondary)
+                    Picker("Hours", selection: hoursSelection) {
+                        ForEach(0...168, id: \.self) { Text("\($0)").tag($0) }
+                    }.pickerStyle(.wheel).frame(height: 125).clipped().accessibilityLabel("Duration hours")
+                }.frame(maxWidth: .infinity)
+                VStack(spacing: 0) {
+                    Text("Minutes").font(.caption).foregroundStyle(.secondary)
+                    Picker("Minutes", selection: minutesSelection) {
+                        ForEach(0...(minutes / 60 == 168 ? 0 : 59), id: \.self) { Text("\($0)").tag($0) }
+                    }.pickerStyle(.wheel).frame(height: 125).clipped().accessibilityLabel("Duration minutes")
+                }.frame(maxWidth: .infinity)
+            }
+        }.disabled(cooker.isBusy).card()
+    }
+
+    private var actionBar: some View {
+        VStack(spacing: 10) {
+            if let error = cooker.errorMessage {
+                Text(error).font(.footnote).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+            } else if let reason = cooker.startUnavailableReason {
+                Text(reason).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            } else if let notice = cooker.notice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 12) {
+                Button {
+                    let celsius = Float(targetCelsius)
+                    let duration = Double(minutes)
+                    cooker.startOrUpdate(celsius: celsius) {
+                        reminder.start(celsius: celsius, minutes: duration, when: .immediately)
                     }
-                }
-            }.card()
-        } else if !cooker.fresh || cooker.controlUncertain {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(cooker.controlUncertain ? "Check the cooker’s current state" : "Waiting for fresh status", systemImage: "arrow.clockwise")
-                    .font(.headline)
-                Text("A lost reply doesn’t tell us whether a command was applied. Refresh before starting again.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button("Refresh status") { cooker.refresh() }.disabled(cooker.isBusy)
-            }.card()
-        }
-    }
-
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("Set the water temperature").font(.headline)
-                Spacer()
-                if cooker.isBusy { ProgressView() }
+                } label: {
+                    Label(cooker.isBusy ? "Working…" : "Start", systemImage: "play.fill")
+                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
+                }.buttonStyle(.borderedProminent).disabled(!cooker.canRequestCook)
+                Button { cooker.stop() } label: {
+                    Label("Stop", systemImage: "stop.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
+                }.buttonStyle(.bordered).tint(.red).disabled(!cooker.canStop)
             }
-            HStack(alignment: .firstTextBaseline) {
-                TextField("Temperature", text: $target)
-                    .font(.system(size: 38, weight: .medium, design: .rounded)).monospacedDigit()
-                    .keyboardType(.decimalPad).focused($editing)
-                    .accessibilityLabel("Target temperature")
-                Text(unit).font(.title2).foregroundStyle(.secondary)
-            }
-            Text("Range: \(display(20))–\(display(cooker.maximumTemperature)) \(unit)")
-                .font(.caption).foregroundStyle(.secondary)
-            if !running {
-                Toggle("Cooking timer", isOn: $timedCook)
-                if timedCook { durationControls }
-            }
-            Button {
-                editing = false
-                guard let value = requestedCelsius else { return }
-                if running { preferredTarget = Double(value); cooker.update(celsius: value) }
-                else { showStart = true }
-            } label: {
-                Label(running ? "Change target" : "Start heating", systemImage: running ? "thermometer.medium" : "play.fill")
-                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 7)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!cooker.canControl || cooker.isBusy || requestedCelsius == nil || (!running && timedCook && durationMinutes == nil))
-            Button { editing = false; cooker.stop() } label: {
-                Label("Stop cooker", systemImage: "stop.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 7)
-            }
-            .buttonStyle(.bordered).tint(.red).disabled(!cooker.canStop)
-            Text("Stop is confirmed only after the cooker replies and reports zero heater and motor output.")
-                .font(.caption).foregroundStyle(.secondary)
-        }.card()
-    }
-
-    private var durationControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("For")
-                TextField("Duration", text: $duration).keyboardType(.decimalPad).focused($editing)
-                    .textFieldStyle(.roundedBorder).frame(maxWidth: 95)
-                    .accessibilityLabel("Cooking duration")
-                Picker("Duration unit", selection: $durationInHours) {
-                    Text("Minutes").tag(false)
-                    Text("Hours").tag(true)
-                }.pickerStyle(.segmented)
-            }
-            Picker("Start timer", selection: $timerStart) {
-                Text("At target temperature").tag(CookTimer.Start.atTemperature)
-                Text("When heating starts").tag(CookTimer.Start.immediately)
-                Text("When I add food").tag(CookTimer.Start.foodAdded)
-            }
-            if timerStart == .atTemperature {
-                Text("Keep the app open and connected during preheating so it can detect the target. Once counting down, the alert works with the app closed.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Text("When finished: alert and keep holding temperature.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var reminderCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Cooking timer", systemImage: "timer").font(.headline)
-            if let remaining = reminder.remaining(at: cooker.clock) {
-                Text(remaining).font(.system(.title, design: .rounded).monospacedDigit())
-                if let timer = reminder.timer {
-                    Text("\(display(timer.targetCelsius)) \(unit) · \(timer.duration / 60, specifier: "%.0f") minutes")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                if reminder.timer?.start == .foodAdded && reminder.timer?.deadline == nil {
-                    Button("Food added — start countdown") { reminder.foodAdded() }
-                        .disabled(!running || !cooker.fresh)
-                }
-                Button("Cancel timer", role: .cancel) { reminder.cancel() }
-            } else {
-                durationControls
-                Button("Set timer for current cook") {
-                    editing = false
-                    guard let minutes = durationMinutes, let target = cooker.confirmedTarget else { return }
-                    reminder.start(celsius: target, minutes: minutes, when: timerStart)
-                }.disabled(!running || !cooker.fresh || cooker.confirmedTarget == nil || durationMinutes == nil)
-            }
-            Text("The timer alerts you; it doesn’t stop heating. Cancel timer leaves the cooker running.")
-                .font(.footnote).foregroundStyle(.secondary)
-            if let timer = reminder.timer, timer.deadline == nil, timer.start == .atTemperature {
-                Text("Waiting to observe the target over Bluetooth. Keep the app open and connected; a missed crossing starts the timer when the target is next observed.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if let message = reminder.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-        }.card()
-    }
-
-    private func messageCard(_ text: String, icon: String, color: Color) -> some View {
-        Label { Text(text).font(.subheadline) } icon: { Image(systemName: icon).foregroundStyle(color) }
-            .frame(maxWidth: .infinity, alignment: .leading).card()
+        }.padding(.horizontal, 20).padding(.vertical, 12).background(.regularMaterial)
     }
 
     private var details: some View {
@@ -289,22 +193,24 @@ import JouleBluetooth
                         Text("Fahrenheit · °F").tag(true)
                     }.pickerStyle(.segmented)
                 }
-                Section("Your cooker") {
-                    LabeledContent("Connection", value: cooker.phase.rawValue)
-                    LabeledContent("Name", value: cooker.identity?.name ?? "Not connected")
-                    LabeledContent("Hardware", value: cooker.identity?.hardware ?? "—")
-                    LabeledContent("Host firmware", value: cooker.identity?.hostFirmware ?? "—")
-                    LabeledContent("ESP firmware", value: cooker.identity?.espFirmware ?? "—")
-                    if let event = cooker.recentEvent?.label {
-                        LabeledContent("Recent event", value: event)
-                        Text("This is a recorded event, not necessarily a current fault.").font(.caption).foregroundStyle(.secondary)
+                Section("Connection") {
+                    LabeledContent("State", value: cooker.phase.rawValue)
+                    LabeledContent("Reading", value: cooker.fresh ? "Live" : "Waiting for fresh status")
+                    if let sample = cooker.telemetry {
+                        LabeledContent("Last reply", value: sample.receivedAt.formatted(date: .omitted, time: .standard))
                     }
                     Button("Refresh status") { cooker.refresh() }.disabled(!cooker.isAuthenticated || cooker.isBusy)
-                    Button("Disconnect Bluetooth") { cooker.disconnect(); showDetails = false }.disabled(!cooker.connected)
+                    Button("Disconnect") { cooker.disconnect() }.disabled(!cooker.connected)
+                    if let error = cooker.errorMessage { Text(error).foregroundStyle(.orange) }
+                }
+                Section("Your cooker") {
+                    LabeledContent("Name", value: cooker.identity?.name ?? "Not connected")
+                    LabeledContent("Host firmware", value: cooker.identity?.hostFirmware ?? "—")
+                    LabeledContent("ESP firmware", value: cooker.identity?.espFirmware ?? "—")
                 }
                 Section {
-                    Text("Offline Joule talks directly to your cooker over Bluetooth. Pairing stays on this phone. There is no account or server.")
-                    Text("Disconnecting the app does not stop the cooker. Use Stop cooker when you want heating to end.")
+                    Text("Joule keeps heating when you switch apps or lock the phone. The saved timer alerts you when time is up; it never stops heating automatically.")
+                    Text("Bluetooth reconnects when possible, and status refreshes when you return. Stop needs a connection to the cooker.")
                 }
             }
             .navigationTitle("Details")

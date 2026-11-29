@@ -29,3 +29,12 @@ No Apple account was added, no certificate requested, no toolchain upgraded, and
 ## Remaining validation
 
 Install the signed app, pair on the iPhone, read live state, and repeat attended manual-control tests. Then check disconnect/reconnect, background/lock, force-quit/relaunch, reminder delivery, a running device on reconnect, and phone/radio loss. Do not infer long-term safety or regulation behavior from a successful short command test. The official-app/firmware safety audit remains explicitly planned.
+
+
+## November 9 follow-up: physical installation and launch
+
+Xcode 26.3 (17C529), installed at `~/Downloads/Xcode.app`, recognizes the owner's iPhone 17 on iOS 26.6.2 and reports Developer Mode enabled and developer disk image services available. This resolves the original device-tool compatibility failure. Commands used an explicit `DEVELOPER_DIR` without changing the system-wide selection.
+
+After the owner selected a Personal Team, a development signing identity became available. The arm64 device build with automatic provisioning succeeded, `codesign --verify --deep --strict` passed, and `devicectl device install app` reported installation success for `com.sjbertolani.OfflineJoule`. A subsequent `device process launch` reported a successful launch. No cooker heating command was issued during this installation session.
+
+These results establish signing, physical installation and process launch. They do not yet establish UI behavior, Bluetooth permission/linking, phone-side Keychain persistence, heating controls, local notification delivery, or background/reconnection operation. Earlier dated sections above describe the October 20 state; this addendum supersedes their installation blockers. No account email, signing identifiers, device identifiers, or private keys are included in this evidence note.

@@ -2,15 +2,27 @@
 
 Build an iPhone app that controls a Joule directly over Bluetooth, without a Breville account or internet connection for setup and cooking.
 
-Research started October 18, 2026. Latest hardware results: **October 20, 2026**. Project documentation updated **October 23, 2026**.
+Research started October 18, 2026. Latest hardware results: **October 20, 2026**. Project documentation updated **November 29, 2026**.
+
+## One repository
+
+This repository includes the native iPhone app and all supporting code; no separate app repository or remote package checkout is required.
+
+| Location | Contents |
+|---|---|
+| [ios/](ios/README.md) | Xcode project, SwiftUI app, notifications and app icon |
+| [Sources/](Sources) | Shared Bluetooth client, protocol codec, timer model and read-only Mac probe |
+| [tests/](tests) | Swift and Python tests |
+| [tools/](tools) | Bluetooth research utilities, IPA packaging and icon generation |
+| [research/](research) | Protocol findings, hardware evidence and remaining validation |
 
 ## Native iPhone app
 
-The first **SwiftUI + Core Bluetooth** application is implemented. Open [ios/OfflineJoule.xcodeproj](ios/OfflineJoule.xcodeproj) and follow the [build/install guide](ios/README.md). It includes local linking, Keychain pairing, live temperature, manual start/change/confirmed stop, units, device details and temperature plus duration controls in minutes/hours. By default, the timer starts after the cooker confirms heating start and target readback, so warmup counts toward the duration. Expiry alerts and keeps holding temperature. Optional modes count from observing the target or tapping Food added. There are no third-party dependencies or server/account flows.
+The first **SwiftUI + Core Bluetooth** application is implemented. Open [ios/OfflineJoule.xcodeproj](ios/OfflineJoule.xcodeproj) and follow the [build/install guide](ios/README.md). It includes local linking, Keychain pairing, live temperature, scroll-wheel temperature and hours/minutes controls, and persistent Start/Stop buttons. There is no numeric keyboard or timer-start/food-added option. The timer starts after the cooker confirms heating start and target readback, so warmup counts toward the duration. Expiry alerts and keeps holding temperature. Start fetches fresh status before acting, instead of remaining disabled because a cached reading aged out. There are no third-party dependencies or server/account flows.
 
-The app builds for the simulator and for physical iPhone architecture without signing. Sixteen Swift protocol/state/timer tests pass, the simulator first-launch screen was inspected, and the shared native Bluetooth client successfully authenticated/read the actual cooker without heating. **Installation and real iPhone UI/control/background tests are still pending.** The connected phone now has Developer Mode enabled. This Mac still has no valid development signing identity, and Xcode 15.2 could not mount the developer disk image for iOS 26.6.2. See [implementation evidence and limits](research/NATIVE_APP_2026-10-20.md).
+**Installed and launched on the physical iPhone on November 9, 2026.** Xcode 26.3 built the arm64 app, automatic signing succeeded with the owner's Personal Team, signature verification passed, and `devicectl` installed and launched it on the iPhone 17 running iOS 26.6.2. Developer Mode is enabled and developer services are available. Real iPhone pairing, UI/control, timer notification and background/reconnection tests remain pending. Earlier validation includes twenty-one Swift protocol/state/timer tests, simulator inspection, and native Mac authentication/status against the actual cooker. See [implementation evidence and limits](research/NATIVE_APP_2026-10-20.md).
 
-The alternative `omarchy-apple-dev` / xtool installation route has been inspected, but not installed or tested for this app. Siri/voice commands are not implemented. Once a timer countdown begins, its scheduled local alert can be delivered with the app closed if notifications are allowed; detecting target temperature beforehand requires fresh Bluetooth observations.
+The alternative `omarchy-apple-dev` / xtool installation route has been inspected, but not installed or tested for this app. Siri/voice commands are not implemented. Once a timer countdown begins, its scheduled local alert can be delivered with the app closed if notifications are allowed. Leaving the app does not send Stop. Bluetooth callbacks maintain keepalives, supported restoration/reconnection runs when possible, and returning to the app refreshes state without replaying a heating command. Full phone background/cooking validation remains pending.
 
 ## Current status
 
@@ -31,7 +43,7 @@ The owner confirmed a **steady white light** after the control tests. A subseque
 
 **Router-block result:** saved-key authentication, live status, manual start, change/readback to 29 °C, and stop all succeeded after the owner reported blocking the Joule in the router. A subsequent restart with that block retained also allowed saved-key authentication and twelve live status samples, without another button press. Latest readings: approximately 29.38 °C, zero heater output/motor speed, and `NO_ERROR`. See [router-block evidence and isolation limits](research/ROUTER_BLOCK_2026-10-20.md). Router enforcement has not been independently inspected; control commands were tested before that last restart, and status/authentication afterward.
 
-**Not yet demonstrated:** first-time commissioning without prior Breville setup, long cooking sessions, temperature calibration, or the app running on the actual iPhone. The experiments establish the core local protocol on this already configured cooker, not a finished offline product.
+**Not yet demonstrated:** first-time commissioning without prior Breville setup, long cooking sessions, temperature calibration, or cooker control from the actual iPhone app. The experiments establish the core local protocol on this already configured cooker, not a finished offline product.
 
 This repository contains the first native app, research, and desktop diagnostic utilities. It does not yet contain a decompiled Breville application or firmware dump. Raw local Bluetooth results and pairing keys are excluded from Git.
 
@@ -41,7 +53,7 @@ Use **SwiftUI + Core Bluetooth** to communicate directly with the observed servi
 
 Next milestones:
 
-1. Resolve Apple signing and device-tool compatibility, then install and validate the native app on the iPhone. Developer Mode is already enabled.
+1. Test local linking, live temperature, controls and confirmed stop in the installed iPhone app. Installation, launch, Developer Mode and Apple signing are complete.
 2. Validate reconnect, locked-phone behavior, timers, and long sessions.
 3. Investigate first-time commissioning without prior official-app setup.
 4. Decompile the official app and audit temperature regulation, supervisory shutdown thresholds, and firmware-enforced protections; see the [control and safety audit plan](research/CONTROL_AND_SAFETY_AUDIT.md).
@@ -50,7 +62,7 @@ Turbo/Primetime recipe acceleration is outside the initial manual-control implem
 
 ## Privacy and publication
 
-Documentation uses placeholders for device-specific Bluetooth identifiers, and the cooker's advertised name is redacted from the hardware report. The README omits the full service UUID; shared protocol UUIDs remain in implementation/research files because they identify the Joule interface rather than a particular appliance. Keys, serial numbers, raw authenticated captures and local build products belong in ignored directories.
+Documentation uses placeholders for device-specific Bluetooth identifiers, and the cooker's advertised name is redacted from the hardware report. The README omits the full service UUID; shared protocol UUIDs remain in implementation/research files because they identify the Joule interface rather than a particular appliance. Keys, serial numbers, raw authenticated captures and local build products belong in ignored directories. Personal Apple signing settings stay in ignored `ios/Signing.local.xcconfig`; the shared project does not contain a fixed development team. Article drafts remain local and ignored under `writing/`.
 
 The earlier committed hardware report contains the previous advertised name. These working-tree redactions do not remove it from Git history; history has not been rewritten. The repository has not been made public as part of this update.
 
@@ -103,7 +115,7 @@ Use a new output filename for each run; the tools refuse to overwrite existing c
 
 Completed: real discovery, identity, local key exchange, saved-key authentication on new connections and after power loss, live telemetry, manual start, setpoint change/readback, and verified stop. Status/control also succeeded under the owner-reported router block, with authentication/status repeated after restart. Independent verification of network isolation, first-time commissioning and long sessions remain pending.
 
-Twelve Python tests cover packet fixtures, decoding, preflight handling, and stop cleanup after a simulated lost start reply. Sixteen Swift tests cover native protocol/state handling and timer behavior. Run them with:
+Twelve Python tests cover packet fixtures, decoding, preflight handling, and stop cleanup after a simulated lost start reply. Twenty-one Swift tests cover native protocol/state handling, timer behavior, and fresh-state start/update decisions. Run them with:
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -v

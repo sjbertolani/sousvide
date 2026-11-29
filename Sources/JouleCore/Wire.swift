@@ -4,12 +4,14 @@ public enum ProtocolError: Error, LocalizedError, Equatable {
     case malformed(String)
     case deviceResult(UInt32)
     case invalidTemperature
+    case unavailable(String)
 
     public var errorDescription: String? {
         switch self {
         case .malformed(let reason): return "Unrecognized cooker message: \(reason)"
         case .deviceResult(let code): return "The cooker rejected the request (code \(code))."
         case .invalidTemperature: return "Enter a finite temperature within the supported range."
+        case .unavailable(let reason): return reason
         }
     }
 }

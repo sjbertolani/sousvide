@@ -7,7 +7,9 @@ private-analysis/
 .build/
 .swiftpm/
 build-ios/
+build-ios-*/
 DerivedData/
 xcuserdata/
 *.xcuserstate
 writing/
+ios/Signing.local.xcconfig
